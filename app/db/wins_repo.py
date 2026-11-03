@@ -298,11 +298,10 @@ class WinsMixin:
     def revert_wins(self, win_ids: Sequence[int]) -> int:
         """Undo approvals: the win record is removed (the bond itself was never touched).
 
-        The match goes to the 'Rejected' view of the pending list (note 'Win reverted'),
-        so the agent does not queue it again; restore it from there to review it again.
+        The match goes back to the pending list (waiting for approval), so it can be
+        approved again or rejected there.  The agent does not queue a second copy of it.
         """
         reverted = 0
-        stamp = now_iso()
         with self.tx():
             for wid in win_ids:
                 win = self.conn.execute("SELECT * FROM wins WHERE id = ?", (wid,)).fetchone()
@@ -310,13 +309,14 @@ class WinsMixin:
                     continue
                 if win["bond_id"] is not None:
                     self.conn.execute(
-                        "UPDATE pending_wins SET status = 'rejected', resolved_at = ?, "
-                        "note = 'Win reverted' WHERE bond_id = ? AND draw_id = ? "
-                        "AND status = 'approved'", (stamp, win["bond_id"], win["draw_id"]))
+                        "UPDATE pending_wins SET status = 'pending', resolved_at = NULL, "
+                        "note = NULL WHERE bond_id = ? AND draw_id = ? "
+                        "AND status = 'approved'", (win["bond_id"], win["draw_id"]))
                 self.conn.execute("DELETE FROM wins WHERE id = ?", (wid,))
                 reverted += 1
             if reverted:
-                self.log("Wins reverted", f"{reverted} win(s) removed from the Win List")
+                self.log("Wins reverted",
+                         f"{reverted} win(s) removed from the Win List and back in pending")
         return reverted
 
     # ------------------------------------------------------------- dashboard

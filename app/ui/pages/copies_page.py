@@ -1,10 +1,11 @@
 """Copies (books / batches): every copy with its first number, size and what is left."""
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from .. import actions
 from ..context import AppContext
+from ..dialogs.bulk_edit_copies import BulkEditCopiesDialog
 from ..dialogs.copy_dialogs import CopyContentsDialog, EditCopyDialog
 from ..highlight import copy_row_style, highlight_button
 from ..table_model import Col
@@ -49,11 +50,15 @@ class CopiesPage(BasePage):
                                                             "(or some of them)"))
         self.highlight_button = header.add_action(highlight_button(self, self._highlight))
         self.rename_button = header.add_action(button("Edit"))
+        self.bulk_edit_button = header.add_action(
+            button("Bulk Edit", "primary",
+                   tooltip="Change the price of all selected copies at once"))
         self.delete_button = header.add_action(button("Delete", "danger"))
         self.add_button.clicked.connect(lambda: actions.add_bonds(self.ctx, self, 0))
         self.view_button.clicked.connect(self._view)
         self.sell_button.clicked.connect(self._sell)
         self.rename_button.clicked.connect(self._rename)
+        self.bulk_edit_button.clicked.connect(self._bulk_edit)
         self.delete_button.clicked.connect(self._delete)
         self.root.addWidget(header)
 
@@ -84,6 +89,7 @@ class CopiesPage(BasePage):
         copy = self._selected()
         self.sell_button.setEnabled(bool(copy and copy["bonds"]))
         self.delete_button.setEnabled(bool(self.panel.selected_rows()))
+        self.bulk_edit_button.setEnabled(bool(self.panel.selected_rows()))
         self.highlight_button.setEnabled(bool(self.panel.selected_rows()))
 
     def _view(self) -> None:
@@ -111,6 +117,23 @@ class CopiesPage(BasePage):
             return
         if copy and EditCopyDialog(self.ctx, copy["id"], self).exec():
             self.ctx.changed()
+
+    def _bulk_edit(self) -> None:
+        rows = self.panel.selected_rows()
+        if not rows:
+            QMessageBox.information(self, "Bulk Edit", "Select at least one copy.")
+            return
+        if not self.ctx.guard(self, "bulk edit copies"):
+            return
+        dialog = BulkEditCopiesDialog(self.ctx, rows, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            info = dialog.result_info
+            self.ctx.changed()
+            message = (f"{info['copies']:,} copy/copies updated: "
+                       f"{info['updated']:,} bond(s) changed.")
+            if info["sold_skipped"]:
+                message += f" {info['sold_skipped']:,} sold bond(s) were left as sold."
+            QMessageBox.information(self, "Bulk Edit", message)
 
     def _delete(self) -> None:
         rows = self.panel.selected_rows()
