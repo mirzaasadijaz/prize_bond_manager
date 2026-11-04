@@ -6,13 +6,17 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QFileDialog
 
+from ..db import BackupError
+from ..db.core import SCHEMA_VERSION
 from ..processing import exporter
 from .context import AppContext
 from .dialogs.add_bonds import AddBondsDialog
 from .dialogs.import_dialog import ImportDialog
 from .dialogs.sale_dialog import SaleDialog
 from .dialogs.win_report import WinReportDialog
-from .widgets import info, last_dir, pick_save_file, remember_dir, warn
+from .widgets import confirm, info, last_dir, pick_open_file, pick_save_file, remember_dir, warn
+
+BACKUP_FILTER = "Backups and data files (*.db *.bak *.sqlite);;All files (*)"
 
 
 def add_bonds(ctx: AppContext, parent, start_tab: int = 0) -> None:
@@ -70,8 +74,9 @@ def export_everything(ctx: AppContext, parent, csv_folder: bool = False) -> None
                 return
             exporter.write_workbook(target, sheets)
             info(parent, "Export complete",
-                 f"{len(sheets)} sheets (bonds by price, copies, pending wins, win list, draws, "
-                 f"activity) saved to:\n{target}")
+                 f"{len(sheets)} sheets (all bonds, bonds by price, copies, sales, sold bonds, "
+                 "pending wins, win list, draws, winning numbers, activity log) saved to:\n"
+                 f"{target}")
     except PermissionError:
         warn(parent, "Export failed", "A file could not be written. Is it open in another program?")
     except Exception as exc:  # noqa: BLE001
@@ -90,3 +95,53 @@ def backup_database(ctx: AppContext, parent) -> None:
         warn(parent, "Backup failed", str(exc))
         return
     info(parent, "Backup complete", f"A complete copy of your data was saved to:\n{target}")
+
+
+def _holds(counts: dict) -> str:
+    return (f"{counts['bonds']:,} bond(s) in {counts['copies']:,} copy(ies), "
+            f"{counts['draws']:,} draw(s), {counts['wins']:,} win(s) and "
+            f"{counts['sales']:,} sale(s)")
+
+
+def restore_backup(ctx: AppContext, parent) -> None:
+    """Replace everything in the program with a backup made by 'Back up database...'.
+
+    The file is checked first, the user sees what is replaced by what, and a copy of the
+    current data is kept next to the data file so the restore can be undone.
+    """
+    if not ctx.guard(parent, "restore a backup"):
+        return
+    path = pick_open_file(parent, "Restore from a backup", BACKUP_FILTER)
+    if path is None:
+        return
+    if ctx.db.is_data_file(path):
+        warn(parent, "Cannot restore this file", "That is the data file the program is using "
+                                                 "right now. Choose a backup file instead.")
+        return
+    try:
+        found = ctx.db.inspect_backup(path)
+    except BackupError as exc:
+        warn(parent, "Cannot restore this file", str(exc))
+        return
+    upgrade = ("\n\nThis backup was made by an older version of the program; it is upgraded "
+               "while it is restored." if found["version"] < SCHEMA_VERSION else "")
+    if not confirm(
+            parent, "Restore from backup",
+            f"This backup was saved on {found['saved']} and holds {_holds(found)}.\n\n"
+            f"Right now the program holds {_holds(ctx.db.counts())}.\n\n"
+            "Restoring REPLACES everything in the program with the backup (the PIN too, if the "
+            "backup has another one). A copy of your current data is kept next to the data file "
+            f"first, so you can go back.{upgrade}", yes="Restore", danger=True):
+        return
+    try:
+        result = ctx.db.restore_from(path)
+    except Exception as exc:  # noqa: BLE001
+        warn(parent, "Restore failed", f"{exc}\n\nYour data was not changed.")
+        return
+    ctx.changed()
+    ctx.status.emit(f"Backup restored: {result['bonds']:,} bond(s), {result['draws']:,} draw(s), "
+                    f"{result['wins']:,} win(s).")
+    kept = (f"\n\nThe data as it was before is kept in:\n{result['safety_copy']}"
+            if result["safety_copy"] else "")
+    info(parent, "Backup restored", f"Your data is now the backup saved on {result['saved']}."
+                                    f"{kept}")

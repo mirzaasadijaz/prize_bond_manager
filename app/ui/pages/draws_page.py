@@ -16,6 +16,7 @@ from ...processing.numbers import normalize_number, parse_pattern
 from ...processing.parsers import ParseError
 from ..context import AppContext
 from ..dialogs.common import DateField, DenominationBox
+from ..dialogs.edit_draw import EditDrawDialog, describe_change
 from ..dialogs.edit_numbers import EditNumbersDialog
 from ..dialogs.online_dialog import OnlineDrawsDialog
 from ..dialogs.tier_dialog import PrizeTiersDialog
@@ -161,6 +162,11 @@ class DrawsPage(BasePage):
                                 placeholder="Search draws ...",
                                 empty_text="No draws recorded yet.")
         self.draws.selection_changed.connect(self._draw_selected)
+        self.draws.row_activated.connect(lambda row: self._edit_draw())
+        self.edit_draw_button = button(
+            "Edit draw...", tooltip="Correct the date, price, name or location of the selected "
+                                    "draw (its winning numbers stay as they are)")
+        self.edit_draw_button.clicked.connect(self._edit_draw)
         self.delete_button = button("Delete draw", "danger")
         self.delete_button.clicked.connect(self._delete_draw)
         self.numbers = TablePanel(self.NUMBERS, export_name="winning_numbers",
@@ -187,6 +193,7 @@ class DrawsPage(BasePage):
         top = QHBoxLayout()
         top.addWidget(label("Recorded draws", "section"))
         top.addStretch(1)
+        top.addWidget(self.edit_draw_button)
         top.addWidget(self.delete_button)
         right_layout.addLayout(top)
         right_layout.addWidget(self.draws, 1)
@@ -259,6 +266,7 @@ class DrawsPage(BasePage):
     def _draw_selected(self) -> None:
         rows = self.draws.selected_rows()
         self.delete_button.setEnabled(bool(rows))
+        self.edit_draw_button.setEnabled(len(rows) == 1)
         self.numbers.set_rows(self.db.draw_numbers(rows[0]["id"]) if len(rows) == 1 else [])
         self._update_number_buttons()
 
@@ -266,6 +274,25 @@ class DrawsPage(BasePage):
         self.edit_numbers_button.setEnabled(bool(self.numbers.selected_rows()))
         self.edit_all_button.setEnabled(bool(self.numbers.visible_rows()))
         self.tiers_button.setEnabled(len(self.draws.selected_rows()) == 1)
+
+    # -- correcting a recorded draw ------------------------------------------------------
+    def _edit_draw(self) -> None:
+        rows = self.draws.selected_rows()
+        if len(rows) != 1:
+            return
+        if not self.ctx.guard(self, "edit this draw"):
+            return
+        draw_id = rows[0]["id"]
+        dialog = EditDrawDialog(self.ctx, draw_id, self)
+        if not dialog.exec() or not dialog.result_info["changed"]:
+            return
+        info = dialog.result_info
+        # A new date or price can make bonds match that did not match before: look again.
+        moved = {"draw_date", "denomination"} & set(info["changed"])
+        scan = self.ctx.run_agent("draw", draw_id) if moved else None
+        self.ctx.changed()
+        self.ctx.status.emit(describe_change(info))
+        self.ctx.offer_review(self, scan, "Draw changed")
 
     # -- editing the numbers of a recorded draw ----------------------------------------
     def _edit_numbers(self, everything: bool) -> None:

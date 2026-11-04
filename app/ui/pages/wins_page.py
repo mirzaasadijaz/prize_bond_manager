@@ -135,8 +135,9 @@ class WinsPage(BasePage):
                 "keep their wins unless you select them too." if others else "")
         if not confirm(self, "Undo approval",
                        f"Remove {len(rows):,} win(s) from the Win List?\n\nUse this if a win was "
-                       "approved by mistake. The bonds stay in your list. The matches go back to "
-                       f"Pending Wins, waiting for approval.{note}",
+                       "approved by mistake. The bonds stay in your list. The matches move to the "
+                       "'Rejected' view of Pending Wins (note: Win reverted), where you can "
+                       f"restore them to review them again.{note}",
                        yes="Undo approval", danger=True):
             return
         self.db.revert_wins([r["id"] for r in rows])

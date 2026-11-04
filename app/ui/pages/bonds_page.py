@@ -526,6 +526,10 @@ class BondsPage(BasePage):
                 f"Successfully updated {dialog.updated_count:,} bonds.",
             )
 
+            # A different copy, date or last-prize date can make bonds match draws they
+            # did not match before, so the agent looks again (as after a single Edit).
+            self.ctx.offer_review(self, self.ctx.run_agent("bonds"))
+
     # ---------------------------------------------------------
     # Highlight
     # ---------------------------------------------------------

@@ -1,7 +1,9 @@
 """SQLite connection, schema, transactions, settings and the activity log."""
 from __future__ import annotations
 
+import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -175,6 +177,38 @@ def now_iso() -> str:
 
 def today_iso() -> str:
     return date.today().isoformat()
+
+
+SQLITE_BUSY, SQLITE_LOCKED = 5, 6        # step results meaning "somebody else has the file"
+
+
+def give_up_after(seconds: float):
+    """A ``Connection.backup`` progress callback that stops waiting for a locked file.
+
+    Python retries a locked file for ever, which froze the window when the backup file was
+    in use by another program (or was the data file itself).
+    """
+    started = time.monotonic()
+
+    def check(status: int, remaining: int, total: int) -> None:
+        if status in (SQLITE_BUSY, SQLITE_LOCKED) and time.monotonic() - started > seconds:
+            raise TimeoutError("A file needed for this is locked by another program (is it open "
+                               "in a database viewer?). Close it there and try again.")
+    return check
+
+
+class BackupError(ValueError):
+    """A file cannot be restored from; the message is safe to show to the user."""
+
+
+_COUNTED = ("bonds", "copies", "draws", "wins", "sales")
+
+
+def _count_rows(con: sqlite3.Connection) -> dict:
+    """How many bonds, copies, draws, wins and sales a data file holds (0 if it has no such table)."""
+    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return {name: (con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+                   if name in tables else 0) for name in _COUNTED}
 
 
 def chunks(items: Sequence, size: int = 500) -> Iterator[Sequence]:
@@ -361,10 +395,120 @@ class DatabaseCore:
         return self.query(
             "SELECT id, ts, action, details FROM activity_log ORDER BY id DESC LIMIT ?", (limit,))
 
-    def backup_to(self, dest: str | Path) -> None:
-        """Write a consistent copy of the whole database to ``dest``."""
-        target = sqlite3.connect(str(dest))
+    def is_data_file(self, other: str | Path) -> bool:
+        """True when ``other`` is the very file this database is stored in."""
+        if self.path == ":memory:" or not Path(other).exists():
+            return False
         try:
-            self.conn.backup(target)
+            return os.path.samefile(other, self.path)
+        except OSError:
+            return False
+
+    def backup_to(self, dest: str | Path, timeout: float = 15.0) -> None:
+        """Write a consistent copy of the whole database to ``dest``.
+
+        The data file in use cannot be its own backup (that used to freeze the program), and a
+        ``dest`` that another program has locked is given up on after ``timeout`` seconds.
+        """
+        dest = Path(dest)
+        if self.is_data_file(dest):
+            raise ValueError("That is the data file the program is using right now. Choose "
+                             "another file name for the backup.")
+        existed = dest.exists()
+        target = sqlite3.connect(str(dest), timeout=1.0)
+        try:
+            self.conn.backup(target, progress=give_up_after(timeout))
+        except BaseException:
+            target.close()                       # Windows cannot delete a file that is open
+            if not existed:
+                dest.unlink(missing_ok=True)     # no empty half-made backup left behind
+            raise
+        target.close()
+
+    def counts(self) -> dict:
+        """What this data file holds: ``{"bonds": n, "copies": n, "draws": n, ...}``."""
+        return _count_rows(self.conn)
+
+    @staticmethod
+    def inspect_backup(path: str | Path) -> dict:
+        """Check a file *without changing it* before it may replace the data.
+
+        Returns ``{"version", "bonds", "copies", "draws", "wins", "sales", "saved"}`` or raises
+        ``BackupError`` saying why the file cannot be used (not a data file of this program,
+        made by a newer version, or damaged).
+        """
+        path = Path(path)
+        if not path.exists():
+            raise BackupError("That file does not exist.")
+        if not path.is_file():
+            raise BackupError("That is a folder, not a backup file.")
+        try:
+            con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
+        except sqlite3.Error as exc:
+            raise BackupError(f"That file cannot be opened ({exc}).") from exc
+        try:
+            try:
+                version = con.execute("PRAGMA user_version").fetchone()[0]
+                tables = {row[0] for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            except sqlite3.DatabaseError as exc:
+                raise BackupError("That file is not a Prize Bond Manager data file (it is not "
+                                  "a database at all).") from exc
+            if version > SCHEMA_VERSION:
+                raise BackupError("That backup was made by a newer version of the program. "
+                                  "Update the program first.")
+            if version < 1 or not {"bonds", "copies", "draws", "wins"} <= tables:
+                raise BackupError("That file is a database, but not a Prize Bond Manager data "
+                                  "file.")
+            try:
+                verdict = con.execute("PRAGMA integrity_check").fetchone()[0]
+                found = _count_rows(con)
+            except sqlite3.DatabaseError as exc:
+                verdict = str(exc)
+            if verdict != "ok":
+                raise BackupError(f"That backup is damaged and cannot be used ({verdict}).")
+            found["version"] = version
+            found["saved"] = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            return found
         finally:
-            target.close()
+            con.close()
+
+    def restore_from(self, source: str | Path, timeout: float = 15.0) -> dict:
+        """Replace everything stored here with a backup made by ``backup_to``.
+
+        The file is checked first (``inspect_backup``), then a copy of what is stored now is kept
+        beside the data file (``<name>.before-restore-<time>.bak``) so the restore can itself be
+        undone.  The contents are replaced in one step inside the open connection; an older backup
+        is upgraded afterwards.  Nothing changes when anything goes wrong.  Returns what the
+        backup holds plus ``safety_copy`` (the path of the kept copy, None for in-memory data).
+        """
+        source = Path(source)
+        if self.is_data_file(source):
+            raise BackupError("That is the data file the program is using right now.")
+        found = self.inspect_backup(source)
+        safety = None
+        if self.path != ":memory:":
+            data = Path(self.path)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            safety = data.with_name(f"{data.name}.before-restore-{stamp}.bak")
+            number = 1
+            while safety.exists():               # never overwrite a copy (it may be the source!)
+                number += 1
+                safety = data.with_name(f"{data.name}.before-restore-{stamp}-{number}.bak")
+            self.backup_to(safety, timeout)
+        reader = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
+        try:
+            reader.backup(self.conn, progress=give_up_after(timeout))
+        except BaseException:
+            if safety is not None:               # nothing was replaced, so no copy is needed
+                safety.unlink(missing_ok=True)
+            raise
+        finally:
+            reader.close()
+        self._migrate()
+        self.log("Backup restored",
+                 f"from {source.name} ({found['bonds']:,} bonds, {found['copies']:,} copies, "
+                 f"{found['draws']:,} draws, {found['wins']:,} wins)"
+                 + (f"; the data as it was is kept in {safety.name}" if safety else ""))
+        found["safety_copy"] = str(safety) if safety else None
+        return found

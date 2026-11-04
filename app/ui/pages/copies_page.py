@@ -134,6 +134,8 @@ class CopiesPage(BasePage):
             if info["sold_skipped"]:
                 message += f" {info['sold_skipped']:,} sold bond(s) were left as sold."
             QMessageBox.information(self, "Bulk Edit", message)
+            # Bonds with a new price can match the draws of that price: look again.
+            self.ctx.offer_review(self, self.ctx.run_agent("bonds"))
 
     def _delete(self) -> None:
         rows = self.panel.selected_rows()

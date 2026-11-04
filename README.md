@@ -53,7 +53,11 @@ not in whatever folder you started it from. So `python main.py --db my.db` finds
 wherever you launch it from. To use an existing `my.db`, copy it next to `main.py`. The sidebar
 shows the file name; hover over it for the full path. (Data in the older `data/prize_bonds.db` is
 still found if no new file exists.) Copy the file to back it up, or use **File -> Back up
-database...**.
+database...**. **File -> Restore from backup...** puts a backup back: it checks the file first
+(a data file of this program, not made by a newer version, not damaged), shows what it holds next
+to what the program holds now, keeps a copy of your current data as
+`<name>.before-restore-<time>.bak` (so a restore can itself be undone - restore that copy), and
+upgrades an older backup. The data file in use cannot be chosen as the backup file.
 
 **The data file is locked while the app is open.** The app keeps a lock on `my.db` (a small
 `my.db.lock` file beside it), so a second window - or a second run of the program - cannot open the
@@ -64,8 +68,9 @@ password on the file instead, that is a different feature - not included.)
 **Upgrading from an older version.** A data file from an earlier version is upgraded
 automatically the first time you open it. Nothing is lost, and a copy of the old file is kept as
 `<name>.before-upgrade.bak` first. Bonds that were marked "won" in the old version go back into play
-(they take part in every later draw). The newest version (data format 3) adds the Location fields,
-the Sales tables and the "typed in / fetched" mark on draws; older files get them empty.
+(they take part in every later draw). The newest version (data format 4) adds the Location fields,
+the Sales tables, the "typed in / fetched" mark on draws, each bond's "last prize taken" date and
+the colours of bonds and copies; older files get them empty.
 
 **Try it in two minutes** (with the files in `sample_data/`):
 
@@ -102,19 +107,19 @@ the Sales tables and the "typed in / fetched" mark on draws; older files get the
 +--------------+---------------------------------------------------------------------+
 | status bar                                                                         |
 +------------------------------------------------------------------------------------+
-Menus: File (Add bonds, Import, Export everything, Back up, Quit)  Agent (run agent, get results
-from the web, check a list of numbers)  View  Help
+Menus: File (Add bonds, Import, Export everything, Back up, Restore from backup, PIN, Quit)
+Agent (run agent, get results from the web, check a list of numbers)  View  Help
 ```
 
 | Page | What it does |
 | --- | --- |
 | **Dashboard** | Your bonds, investment value, wins so far (and how many are **not paid yet**, how many bonds won more than once), matches waiting for approval; holdings by price; recent draw hits with their claim status; how many numbers are held more than once; shortcut buttons. A yellow banner appears when the agent has something for you to review. |
-| **My Bonds** | One tab per price (plus *All prices*). Filters: **bonds I hold / bonds I sold / both**, all bonds / bonds that have won / bonds that never won, number range, purchase-date range, *shared numbers only*. Search, sort, **Add**, **Import**, **Sell selected...**, **Edit**, **Delete**. Columns: number, price, purchase date, status (*Active* or *Sold 2026-09-20 to ...*), **Location**, **Times won**, **Same number** (how many bonds hold it), copy, position, 1st bond of the copy. Sold bonds are greyed. |
-| **Copies (Books)** | Every copy with its 1st bond number, size (positions), **Held**, **Sold**, **Won**, **Location**. *View bonds* shows the copy position by position (with location and sold state). **Sell copy...**, **Edit** (name, note, location - optionally on every bond), delete (with or without its bonds). |
-| **Draw Results** | 1. choose or create a draw (date, price or *Any denomination*, name, **location**); 2. paste / type / import winning numbers with a prize tier and amount; **Save draw and check my bonds**. Or press **Get results from the web...** (see section 3). The list of recorded draws shows whether each was *Typed in* or *Fetched* from a site. An official result file (`.txt` / `.pdf`) or a saved prizebond.net page can be imported whole, with every prize tier and amount. |
+| **My Bonds** | One tab per price (plus *All prices*). Filters: **bonds I hold / bonds I sold / both**, all bonds / bonds that have won / bonds that never won, number range, purchase-date range, *shared numbers only*. Search, sort, **Add**, **Import**, **Sell selected...**, **Edit**, **Bulk Edit...**, **Delete**. *Bulk Edit* changes the selected bonds together: move them into a copy (they are added after the bonds already in it) or out to loose storage, and set their location, purchase date or last-prize date; sold bonds cannot be bulk edited, and nothing changes if any bond cannot be moved. The agent then looks again. Columns: number, price, purchase date, status (*Active* or *Sold 2026-09-20 to ...*), **Location**, **Times won**, **Same number** (how many bonds hold it), copy, position, 1st bond of the copy. Sold bonds are greyed. |
+| **Copies (Books)** | Every copy with its 1st bond number, size (positions), **Held**, **Sold**, **Won**, **Location**. *View bonds* shows the copy position by position (with location and sold state). **Sell copy...**, **Edit** (name, note, location - optionally on every bond), **Bulk Edit...** (set the price of every held bond in the selected copies; sold bonds keep the price they were sold at, and the agent then looks again), **Highlight**, delete (with or without its bonds). |
+| **Draw Results** | 1. choose or create a draw (date, price or *Any denomination*, name, **location**); 2. paste / type / import winning numbers with a prize tier and amount; **Save draw and check my bonds**. Or press **Get results from the web...** (see section 3). The list of recorded draws shows whether each was *Typed in* or *Fetched* from a site. An official result file (`.txt` / `.pdf`) or a saved prizebond.net page can be imported whole, with every prize tier and amount. Select a recorded draw and press **Edit draw...** (or double-click it) to correct its **date, price, name or location** without retyping the winning numbers: waiting matches that no longer apply are removed and the agent looks again; wins you already approved keep their approval and show the corrected date, name and (unless you changed it yourself) location. A draw's price cannot change while approved wins are for bonds of another price (undo those approvals first), and two draws cannot share a date and a price. |
 | **Pending Wins** | The agent's temporary list: draw, **location**, bond number, prize, **bonds with this number**, copy, 1st bond of the copy, position, **won before** (a repeat winner), check column. **Approve selected / Approve all / Reject selected / Restore selected**. Switch to the *Rejected* view to see dismissed matches. |
 | **Win List** | The final list of approved wins: draw date, **location**, bond number, prize, copy, 1st bond of the copy, position, **bond kept at**, **bond sold** (if it was sold later), **same number**, **win no.**, **status**, **feedback**, draw, approved on. *Show report*, *Save report...*, **Status / location...** (edit the selected wins), *Undo approval* (remove a win approved by mistake). Rows are coloured: green = Paid, amber = Claim submitted, red = Problem. Double-click a row for the report. |
-| **Sales** | Every sale: date, buyer, contact, location, bonds, face value, amount received, difference to face value, copies, note. **Record a sale...**, **Details** (the bonds of the sale; *Take back selected bonds*), **Edit**, **Undo sale**. |
+| **Sales** | Every sale: date, buyer, contact, location, bonds, face value, amount received, difference to face value, copies, note. **Record a sale...**, **Details** (the bonds of the sale; *Take back selected bonds*), **Edit** (a later sale date puts the bonds back into the draws held in between, and the agent checks them), **Undo sale**. |
 | **History** | Log of everything: bonds added / imported / deleted, sales, draws, fetches, agent scans, approvals, rejections. |
 
 Dialogs: **Add bonds** (tab *Copies* with a table of copies and a number box per copy, tab *Single
@@ -349,7 +354,8 @@ without a restart, and listens on `127.0.0.1` only unless you pass `--host` **an
   also shows on its bonds. Order: sold (grey), your colour, win waiting (amber), already won (green).
 * **PIN / password** (File menu). With a PIN set, the program asks for it before anything is edited
   or deleted, and before bonds are added or imported, wins are approved / rejected / restored and rows are
-  highlighted: bonds, copies, draws and winning numbers, sales, win details. Only a salted hash is
+  highlighted: bonds (also bulk edits), copies, draws (also editing a draw) and winning numbers, sales, win
+  details, and before a backup is restored. Only a salted hash is
   stored. Three wrong PINs in a row lock the question for 30 seconds. It protects the screens, it
   does not encrypt the data file. Forgot it: `python main.py --reset-pin` removes it.
 
@@ -433,10 +439,10 @@ prize_bond_manager/
 |   |-- models.py            small result objects (AddResult, ScanResult, ApprovalResult)
 |   |-- demo.py              demo data used by --demo
 |   |-- db/                  DATA LAYER - SQLite only, no UI
-|   |   |-- core.py          schema (v3) + automatic upgrade, transactions, settings, log, backup
+|   |   |-- core.py          schema (v4) + automatic upgrade, transactions, settings, log, backup / restore
 |   |   |-- lock.py          the lock that keeps two windows off one data file
 |   |   |-- bonds_repo.py    bonds and copies (add, append, edit, delete, positions)
-|   |   |-- draws_repo.py    draws and winning numbers
+|   |   |-- draws_repo.py    draws and winning numbers (add, edit a draw, edit numbers)
 |   |   |-- sales_repo.py    sales: record, edit, take bonds back, undo
 |   |   `-- wins_repo.py     agent scan, pending list, approve / reject, win list, dashboard stats
 |   |-- online/              FETCHER - no UI: sources, parsers, fallback chain, saving, auto check
@@ -458,25 +464,27 @@ prize_bond_manager/
 |   `-- ui/                  INTERFACE - PyQt6
 |       |-- main_window.py   sidebar, pages, menus
 |       |-- context.py       shared state (database, agent, signals)
-|       |-- actions.py       add / import / sell / export / backup actions
+|       |-- actions.py       add / import / sell / export / backup / restore actions
 |       |-- background.py    run a slow job (web request) in a worker thread
 |       |-- online_auto.py   the quiet start-up check and "look for new draws now"
 |       |-- theme.py, widgets.py, table_model.py   look and reusable table widgets
 |       |-- pages/           dashboard, bonds, copies, draws, pending, wins, sales, history
-|       `-- dialogs/         add bonds, copies editor, import, edit bond / copy, win report,
-|                            win details, sell / sale details, web results, check numbers
+|       `-- dialogs/         add bonds, copies editor, import, edit bond / copy / draw, bulk edit
+|                            bonds / copies, win report, win details, sell / sale details, web
+|                            results, check numbers
 `-- tests/                   pytest: numbers, database, agent, importer, export/reports, sales,
-                             location, upgrades, online fetcher (saved real pages), API, sample
-                             files, headless GUI tests
+                             location, upgrades, backup / restore, bulk edit, edit draw, online
+                             fetcher (saved real pages), API, sample files, headless GUI tests
+                             (every page and the dialogs that change data)
 ```
 
 ### Data model (SQLite)
 
 | Table | Holds |
 | --- | --- |
-| `copies` | name, 1st bond number (kept even if that bond is removed), size (positions), note, **location** |
-| `bonds` | number (text) + numeric key, price, purchase date, copy, position, **location**, **sale_id / sold_date** (sold iff `sale_id` is set). One copy never holds the same number twice; different copies may. Bonds are never "used up" by a win |
-| `draws` / `winning_numbers` | draw date, price (or any), label, **location**, **source** (Manual or the site), source url, draw number; winning numbers with prize tier and amount |
+| `copies` | name, 1st bond number (kept even if that bond is removed), size (positions), note, **location**, colour |
+| `bonds` | number (text) + numeric key, price, purchase date, **last_prize_date**, copy, position, **location**, colour, **sale_id / sold_date** (sold iff `sale_id` is set). One copy never holds the same number twice at one price; different copies may. Bonds are never "used up" by a win |
+| `draws` / `winning_numbers` | draw date, price (or any), label, **location**, **source** (Manual or the site), source url, draw number; winning numbers with prize tier and amount. A date and a price identify a draw |
 | `sales` / `sale_items` | a sale (date, buyer, contact, location, total, note) and a snapshot of each bond sold (number, price, copy, 1st bond number, position, place) |
 | `pending_wins` | the agent's temporary list: one row per (bond, winning number), status `pending` / `approved` / `rejected` |
 | `wins` | the final win list, one row per (bond, draw): snapshot of the copy details, **location**, **bond_location**, **claim_status**, **feedback** |
@@ -490,6 +498,7 @@ prize_bond_manager/
 pip install -r requirements-dev.txt
 python -m pytest            # the GUI tests run headless (Qt "offscreen" platform)
 python -m pytest -s tests/test_api.py     # also prints the 10,000-bond timings
+python tools/make_sample_data.py          # recreates sample_data/ if you deleted it
 ```
 
 ## 6. Troubleshooting

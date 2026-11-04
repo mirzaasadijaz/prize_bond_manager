@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -80,14 +81,16 @@ class WinningIndex:
 
     @classmethod
     def from_connection(cls, conn: sqlite3.Connection, draw_ids: Sequence[int] | None = None,
-                        since: str | None = None) -> "WinningIndex":
+                        since: "str | date | None" = None) -> "WinningIndex":
         where, params = [], []
         if draw_ids:
             where.append(f"d.id IN ({','.join('?' * len(draw_ids))})")
             params += list(draw_ids)
         if since:
             where.append("d.draw_date >= ?")
-            params.append(since)
+            # the API hands over a datetime.date; sqlite3's built-in date adapter is deprecated
+            # (Python 3.12+), so the date is bound as the 2026-10-14 text the table stores
+            params.append(since.isoformat() if hasattr(since, "isoformat") else str(since))
         sql = SELECT_WINNING + (" WHERE " + " AND ".join(where) if where else "")
         rows, keys = [], []
         for r in conn.execute(sql, params):

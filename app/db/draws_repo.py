@@ -1,14 +1,43 @@
 """Draws and their winning numbers."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Sequence
 
 from ..processing.numbers import NumberError, normalize_number
 from .core import KEEP, chunks, now_iso
+from .wins_repo import BOND_TAKES_PART
 
 
 class WinningNumberError(ValueError):
     """The edit cannot be saved (the draw already has that number, or it is not a number)."""
+
+
+class DrawError(ValueError):
+    """A draw cannot be changed that way; the message is safe to show to the user."""
+
+
+def _draw_date(value) -> str:
+    """A real calendar date written 2026-10-14 (a ``date`` object is accepted too)."""
+    if hasattr(value, "isoformat"):
+        value = value.isoformat()
+    try:
+        return datetime.strptime((value or "").strip(), "%Y-%m-%d").date().isoformat()
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise DrawError("The draw date must look like 2026-10-14.") from exc
+
+
+def _draw_price(value) -> int | None:
+    """``None`` means the draw applies to every price; otherwise a whole number of rupees."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise DrawError("The price must be a whole number of rupees, or 'any price'.")
+    return value
+
+
+def _scope(price: int | None) -> str:
+    return f"Rs {price}" if price else "any price"
 
 
 class DrawsMixin:
@@ -182,6 +211,100 @@ class DrawsMixin:
             self.log("Prizes set by tier", f"draw #{draw_id}: {len(touched)} number(s) changed, "
                      f"{added} added")
         return len(touched), added
+
+    def update_draw(self, draw_id: int, *, draw_date=KEEP, denomination=KEEP, label=KEEP,
+                    location=KEEP) -> dict:
+        """Correct a recorded draw: its date, price, name or location.
+
+        What follows from the change:
+
+        * Matches waiting for approval that no longer apply (the bond was bought after the new
+          date, already belonged to a buyer, or is of another price) are dropped.  Matches you
+          rejected or approved are never touched.  A new date or price can also make *new*
+          matches possible, so run the agent for this draw again afterwards.
+        * Wins you already approved keep their approval; their saved copy of the draw date and
+          name follows the correction.  A win's location follows as well, unless you edited it
+          yourself (it still equals the draw's old location).
+        * The price cannot change while approved wins of this draw are for bonds of another
+          price (undo those approvals first), and two draws cannot share a date and a price.
+
+        Returns ``{"changed": [field, ...], "pending_removed": n, "wins_updated": n}``;
+        nothing is written when nothing differs.
+        """
+        draw = self.get_draw(draw_id)
+        if draw is None:
+            raise DrawError("This draw no longer exists.")
+        new: dict = {}
+        if draw_date is not KEEP:
+            new["draw_date"] = _draw_date(draw_date)
+        if denomination is not KEEP:
+            new["denomination"] = _draw_price(denomination)
+        if label is not KEEP:
+            new["label"] = (label or "").strip() or None
+        if location is not KEEP:
+            new["location"] = (location or "").strip() or None
+        changed = [field for field, value in new.items() if value != draw[field]]
+        result = {"changed": changed, "pending_removed": 0, "wins_updated": 0}
+        if not changed:
+            return result
+
+        when = new.get("draw_date", draw["draw_date"])
+        price = new["denomination"] if "denomination" in new else draw["denomination"]
+        if ("draw_date" in changed or "denomination" in changed) and self.conn.execute(
+                "SELECT 1 FROM draws WHERE draw_date = ? AND denomination IS ? AND id <> ?",
+                (when, price, draw_id)).fetchone():
+            raise DrawError(f"There is already a draw on {when} for {_scope(price)}. Put the "
+                            "numbers into that draw, or delete one of the two draws.")
+        if "denomination" in changed and price is not None:
+            wrong = self.conn.execute(
+                "SELECT COUNT(*) FROM wins WHERE draw_id = ? AND denomination <> ?",
+                (draw_id, price)).fetchone()[0]
+            if wrong:
+                raise DrawError(
+                    f"{wrong:,} approved win(s) of this draw are for bonds of another price than "
+                    f"Rs {price}. Undo those approvals in the Win List first, then change the "
+                    "price.")
+
+        with self.tx():
+            self.conn.execute(
+                f"UPDATE draws SET {', '.join(f'{field} = ?' for field in changed)} WHERE id = ?",
+                (*(new[field] for field in changed), draw_id))
+            if "draw_date" in changed or "denomination" in changed:
+                # The same rules the scan uses (BOND_TAKES_PART), applied to the new date/price.
+                result["pending_removed"] = self.conn.execute(
+                    "DELETE FROM pending_wins WHERE draw_id = ? AND status = 'pending' "
+                    "AND NOT EXISTS (SELECT 1 FROM bonds b JOIN draws d "
+                    "ON d.id = pending_wins.draw_id WHERE b.id = pending_wins.bond_id "
+                    f"AND {BOND_TAKES_PART})", (draw_id,)).rowcount
+            wins = self.conn.execute(
+                "SELECT id, location FROM wins WHERE draw_id = ?", (draw_id,)).fetchall()
+            touched: set[int] = set()
+            copy_fields = [(column, new[field]) for field, column in
+                           (("draw_date", "draw_date"), ("label", "draw_label"))
+                           if field in changed]
+            if copy_fields and wins:
+                self.conn.execute(
+                    f"UPDATE wins SET {', '.join(f'{column} = ?' for column, _ in copy_fields)} "
+                    "WHERE draw_id = ?", (*(value for _, value in copy_fields), draw_id))
+                touched.update(w["id"] for w in wins)
+            if "location" in changed:
+                follow = [w["id"] for w in wins
+                          if (w["location"] or None) == (draw["location"] or None)]
+                for part in chunks(follow, 500):
+                    marks = ",".join("?" * len(part))
+                    self.conn.execute(f"UPDATE wins SET location = ? WHERE id IN ({marks})",
+                                      (new["location"], *part))
+                touched.update(follow)
+            result["wins_updated"] = len(touched)
+
+            shown = {"draw_date": lambda v: v, "denomination": _scope,
+                     "label": lambda v: f"'{v}'" if v else "none",
+                     "location": lambda v: f"'{v}'" if v else "none"}
+            names = {"draw_date": "date", "denomination": "price", "label": "name",
+                     "location": "location"}
+            self.log("Draw edited", f"{draw['draw_date']} {_scope(draw['denomination'])}: " + ", ".join(
+                f"{names[f]} {shown[f](draw[f])} -> {shown[f](new[f])}" for f in changed))
+        return result
 
     def delete_draw(self, draw_id: int) -> None:
         """Delete a draw with its numbers and any still-pending matches.

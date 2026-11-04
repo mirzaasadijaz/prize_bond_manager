@@ -141,6 +141,8 @@ class MainWindow(QMainWindow):
                      lambda: actions.export_everything(self.ctx, self, csv_folder=True))
         self._action(file_menu, "Back up database...",
                      lambda: actions.backup_database(self.ctx, self))
+        self._action(file_menu, "Restore from backup...",
+                     lambda: actions.restore_backup(self.ctx, self))
         file_menu.addSeparator()
         self._action(file_menu, "PIN / password...", self.open_pin)
         file_menu.addSeparator()

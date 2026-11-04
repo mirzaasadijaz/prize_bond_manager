@@ -49,7 +49,9 @@ class EditSaleDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(label("Moving the date also moves the date from which the bonds belong "
                                "to the buyer: a possible win from a draw on or after the new date "
-                               "is taken off the waiting list.", "muted", wrap=True))
+                               "is taken off the waiting list, and a later date brings the bonds "
+                               "back into the draws held in between (the agent checks them again).",
+                               "muted", wrap=True))
         layout.addLayout(footer)
 
     def _save(self) -> None:
@@ -160,9 +162,7 @@ class SaleDetailsDialog(QDialog):
         if not self.ctx.guard(self, "edit this sale"):
             return
         if EditSaleDialog(self.ctx, self.sale_id, self).exec():
-            self.changed = True
-            self.ctx.changed()
-            self._load()
+            self._after_change("Sale updated.")
 
     def _take_back(self) -> None:
         rows = self.table.selected_rows()

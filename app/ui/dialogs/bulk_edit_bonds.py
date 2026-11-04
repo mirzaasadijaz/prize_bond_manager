@@ -31,6 +31,7 @@ class BulkEditBondsDialog(QDialog):
         self.ctx = ctx
         self.db = ctx.db
         self.bond_ids = bond_ids
+        self.updated_count = 0
 
         self.setWindowTitle(f"Bulk Edit — {len(bond_ids):,} bonds")
         self.setMinimumWidth(480)
@@ -89,9 +90,9 @@ class BulkEditBondsDialog(QDialog):
         )
 
         note = label(
-            "Only checked fields will be changed. "
-            "Leave a date or location empty to clear it. "
-            "Moving bonds to a copy appends them automatically.",
+            "Only ticked fields are changed. To clear a date tick Unknown; to clear "
+            "the location leave it empty. Bonds moved to a copy are added after the "
+            "bonds already in it. The win-checking agent then looks again.",
             "muted",
             wrap=True,
         )

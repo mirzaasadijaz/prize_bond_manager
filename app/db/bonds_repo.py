@@ -2,11 +2,23 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Collection, Sequence
 
 from ..models import AddResult
 from ..processing.numbers import normalize_number
 from .core import KEEP, chunks, now_iso
+
+
+def _iso_date_or_none(text, what: str) -> str | None:
+    """Empty -> None; otherwise the text must be a real calendar date written 2026-10-14."""
+    value = (text or "").strip() if isinstance(text, str) or text is None else text
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{what} must be a date that looks like 2026-10-14.") from exc
 
 
 class DuplicateBondError(ValueError):
@@ -591,7 +603,7 @@ class BondsMixin:
 
         # Normalize common editable values before starting the transaction.
         new_purchase_date = (
-            purchase_date or None
+            _iso_date_or_none(purchase_date, "The purchase date")
             if purchase_date is not KEEP
             else KEEP
         )
@@ -603,7 +615,7 @@ class BondsMixin:
         )
 
         new_last_prize_date = (
-            last_prize_date or None
+            _iso_date_or_none(last_prize_date, "The last-prize date")
             if last_prize_date is not KEEP
             else KEEP
         )
@@ -676,6 +688,7 @@ class BondsMixin:
                         bond_id for bond_id in ids
                         if bonds[bond_id]["copy_id"] != copy_id
                     ]
+                    moving_set = set(moving_ids)
 
                     # Detect duplicate numbers among selected bonds going
                     # into the destination. Denomination is part of the key.
@@ -694,9 +707,9 @@ class BondsMixin:
                             # The conflict matters only when at least one
                             # selected bond is actually moving.
                             if (
-                                bond_id in moving_ids
+                                bond_id in moving_set
                                 or any(
-                                    other_id in moving_ids
+                                    other_id in moving_set
                                     and bonds[other_id]["denomination"]
                                     == bond["denomination"]
                                     and bonds[other_id]["num"] == bond["num"]
@@ -711,38 +724,34 @@ class BondsMixin:
 
                         seen_numbers.add(number_key)
 
-                    # Check existing destination bonds. Exclude every
-                    # selected ID because those records are being processed
-                    # as part of this same operation.
+                    # Check what the destination already holds with ONE query (not one
+                    # per moving bond: that took 25 s for 20,000 bonds).  Every selected
+                    # bond is left out because it is processed as part of this operation.
+                    selected = set(ids)
+                    held_there = {
+                        (row["denomination"], row["num"]): row["number"]
+                        for row in self.conn.execute(
+                            "SELECT id, denomination, num, number FROM bonds "
+                            "WHERE copy_id = ?", (copy_id,))
+                        if row["id"] not in selected
+                    }
+
                     for bond_id in moving_ids:
                         bond = bonds[bond_id]
+                        existing = held_there.get(
+                            (bond["denomination"], bond["num"]))
 
-                        duplicate = self.conn.execute(
-                            "SELECT number FROM bonds "
-                            "WHERE copy_id = ? "
-                            "AND denomination = ? AND num = ? "
-                            "AND id NOT IN ("
-                            + ",".join("?" for _ in ids)
-                            + ") LIMIT 1",
-                            (
-                                copy_id,
-                                bond["denomination"],
-                                bond["num"],
-                                *ids,
-                            ),
-                        ).fetchone()
-
-                        if duplicate:
+                        if existing is not None:
                             raise DuplicateBondError(
                                 f"Copy '{target_copy['name']}' already "
-                                f"holds bond {duplicate['number']} "
+                                f"holds bond {existing} "
                                 f"(Rs {bond['denomination']})."
                             )
 
                     # Preserve the positions of bonds already in the
                     # destination and append the moved bonds in selection order.
                     for bond_id in ids:
-                        if bond_id not in moving_ids:
+                        if bond_id not in moving_set:
                             new_positions[bond_id] = bonds[bond_id]["position"]
 
                     next_position = self._next_position(copy_id)

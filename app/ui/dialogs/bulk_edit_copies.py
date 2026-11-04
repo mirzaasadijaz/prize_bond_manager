@@ -44,8 +44,8 @@ class BulkEditCopiesDialog(QDialog):
 
         note = label(
             "Every held bond in the selected copies gets the new price. "
-            "Pending win matches for draws of a different price are removed; "
-            "run a scan again if you want them re-checked.",
+            "Matches waiting for approval for draws of a different price are removed, "
+            "and the win-checking agent then checks the new price against your draws.",
             "muted",
             wrap=True,
         )

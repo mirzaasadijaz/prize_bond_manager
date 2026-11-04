@@ -103,6 +103,8 @@ class SalesPage(BasePage):
             return
         if sale and EditSaleDialog(self.ctx, sale["id"], self).exec():
             self.ctx.changed()
+            # A later sale date makes the bonds yours for more draws: look again.
+            self.ctx.offer_review(self, self.ctx.run_agent("bonds"))
 
     def _undo(self) -> None:
         rows = self.panel.selected_rows()

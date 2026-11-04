@@ -80,7 +80,7 @@ class PendingPage(BasePage):
         self.panel = TablePanel(self.COLUMNS, export_name="pending_wins", sheet_name="Pending wins",
                                 row_style=_style, placeholder="Search pending wins ...",
                                 empty_text="Nothing to review.\nWhen winning numbers match one of "
-                                           "one of your bonds it will appear here.")
+                                           "your bonds it will appear here.")
         self.panel.add_tool(self.view)
         self.panel.selection_changed.connect(self._update_buttons)
         self.panel.row_activated.connect(self._show_report)

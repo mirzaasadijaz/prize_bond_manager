@@ -16,16 +16,20 @@ from .core import KEEP, chunks, now_iso  # noqa: F401  (KEEP is re-used by calle
 # A bond bought *after* a draw was not yours on that day, so that draw is skipped, and so are
 # the draws held on or before the date its last prize was taken (``last_prize_date``).
 # Bonds without those dates are never skipped for them.
-MATCH_FROM = """
-FROM winning_numbers w
-JOIN draws d ON d.id = w.draw_id
-JOIN bonds b ON b.num = w.num
-             AND (d.denomination IS NULL OR b.denomination = d.denomination)
+# The rules above as one condition on a bond ``b`` and a draw ``d``.  The scan and the "edit a
+# draw" clean-up (``DrawsMixin.update_draw``) both use it, so they can never disagree.
+BOND_TAKES_PART = """(d.denomination IS NULL OR b.denomination = d.denomination)
              AND (b.sale_id IS NULL OR d.draw_date < b.sold_date)
              AND (b.purchase_date IS NULL OR b.purchase_date = ''
                   OR b.purchase_date <= d.draw_date)
              AND (b.last_prize_date IS NULL OR b.last_prize_date = ''
-                  OR d.draw_date > b.last_prize_date)
+                  OR d.draw_date > b.last_prize_date)"""
+
+MATCH_FROM = f"""
+FROM winning_numbers w
+JOIN draws d ON d.id = w.draw_id
+JOIN bonds b ON b.num = w.num
+             AND {BOND_TAKES_PART}
 WHERE (:draw_id IS NULL OR w.draw_id = :draw_id)
 """
 
@@ -295,28 +299,35 @@ class WinsMixin:
             + " ORDER BY 1 COLLATE NOCASE")
         return [r["location"] for r in rows]
 
+    REVERTED_NOTE = "Win reverted"
+
     def revert_wins(self, win_ids: Sequence[int]) -> int:
         """Undo approvals: the win record is removed (the bond itself was never touched).
 
-        The match goes back to the pending list (waiting for approval), so it can be
-        approved again or rejected there.  The agent does not queue a second copy of it.
+        An undone approval counts as a *decided* match: it moves to the Rejected view of
+        Pending Wins with the note "Win reverted" instead of going back into the review
+        queue.  The agent does not queue it a second time, the "something to review" badge
+        does not come back, and "Approve all" cannot re-approve it by accident.  Use
+        ``restore_pending`` (the Restore button of the Rejected view) to review it again.
         """
         reverted = 0
+        stamp = now_iso()
         with self.tx():
             for wid in win_ids:
                 win = self.conn.execute("SELECT * FROM wins WHERE id = ?", (wid,)).fetchone()
                 if win is None:
                     continue
-                if win["bond_id"] is not None:
+                if win["bond_id"] is not None and win["draw_id"] is not None:
                     self.conn.execute(
-                        "UPDATE pending_wins SET status = 'pending', resolved_at = NULL, "
-                        "note = NULL WHERE bond_id = ? AND draw_id = ? "
-                        "AND status = 'approved'", (win["bond_id"], win["draw_id"]))
+                        "UPDATE pending_wins SET status = 'rejected', resolved_at = ?, note = ? "
+                        "WHERE bond_id = ? AND draw_id = ? AND status = 'approved'",
+                        (stamp, self.REVERTED_NOTE, win["bond_id"], win["draw_id"]))
                 self.conn.execute("DELETE FROM wins WHERE id = ?", (wid,))
                 reverted += 1
             if reverted:
                 self.log("Wins reverted",
-                         f"{reverted} win(s) removed from the Win List and back in pending")
+                         f"{reverted} win(s) removed from the Win List; the matches are in the "
+                         "Rejected view of Pending Wins (restore them to review again)")
         return reverted
 
     # ------------------------------------------------------------- dashboard

@@ -123,6 +123,51 @@ def test_undoing_an_approval_removes_the_win_and_keeps_the_bond(seeded, agent):
     assert [p["note"] for p in agent.pending("rejected")] == ["Win reverted"]
 
 
+def test_an_undone_approval_can_be_restored_and_approved_again(seeded, agent):
+    """Undo approval -> Rejected view (note 'Win reverted') -> Restore -> approve again."""
+    add_draw(seeded, [win("100056", amount=1500000)])
+    agent.scan()
+    agent.approve_all()
+    seeded.revert_wins([seeded.list_wins()[0]["id"]])
+    assert seeded.pending_count() == 0                              # not back in the review queue
+    (row,) = agent.pending("rejected")
+    assert row["note"] == "Win reverted" and row["resolved_at"]
+    assert agent.approve_all().approved == 0                        # "Approve all" cannot redo it
+    assert seeded.list_wins() == []
+    assert agent.restore([row["pending_id"]]) == 1                  # the Restore button
+    assert [p["bond_number"] for p in agent.pending()] == ["100056"]
+    assert agent.pending("rejected") == []
+    assert agent.approve_all().approved == 1
+    (w,) = seeded.list_wins()
+    assert (w["bond_number"], w["prize_amount"], w["claim_status"]) == (
+        "100056", 1500000, "Not claimed yet")
+    assert {b["times_won"] for b in seeded.list_bonds() if b["number"] == "100056"} == {1}
+
+
+def test_undoing_one_of_several_wins_rejects_only_that_one(shared, agent):
+    add_draw(shared, [win("100056")])
+    agent.scan()
+    agent.approve_all()
+    target = next(w for w in shared.list_wins() if w["copy_name"] == "Copy 4")
+    shared.revert_wins([target["id"]])
+    rejected = agent.pending("rejected")
+    assert [(p["copy_name"], p["note"]) for p in rejected] == [("Copy 4", "Win reverted")]
+    assert agent.pending() == []
+    assert len(shared.list_wins()) == 2                             # the other two bonds keep winning
+
+
+def test_undoing_a_win_whose_draw_was_deleted_is_harmless(seeded, agent):
+    draw_id = add_draw(seeded, [win("100056")])
+    agent.scan()
+    agent.approve_all()
+    seeded.delete_draw(draw_id)                                     # the win survives, draw_id is NULL
+    (w,) = seeded.list_wins()
+    assert w["draw_id"] is None
+    assert seeded.revert_wins([w["id"]]) == 1
+    assert seeded.list_wins() == [] and seeded.pending_count() == 0
+    assert seeded.revert_wins([w["id"]]) == 0                       # already gone: nothing to do
+
+
 def test_win_report_survives_deleting_the_bond_and_copy(seeded, agent):
     add_draw(seeded, [win("100056")])
     agent.scan()

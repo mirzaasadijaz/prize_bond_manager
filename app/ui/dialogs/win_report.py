@@ -10,6 +10,7 @@ from ..widgets import button, info, label, pick_save_file, warn
 
 SAVE_FILTER = ("HTML page (*.html);;Text file (*.txt);;"
                "Excel workbook (*.xlsx);;CSV file (*.csv)")
+REPORT_TYPES = (".html", ".txt", ".xlsx", ".csv")
 
 
 def save_report(parent, wins: list[dict]) -> None:
@@ -20,6 +21,8 @@ def save_report(parent, wins: list[dict]) -> None:
         return
     try:
         extension = target.suffix.lower()
+        if extension not in REPORT_TYPES:
+            raise ValueError("Choose a file name ending in .html, .txt, .xlsx or .csv.")
         if extension == ".html":
             target.write_text(reports.win_report_html(wins), encoding="utf-8")
         elif extension == ".txt":
