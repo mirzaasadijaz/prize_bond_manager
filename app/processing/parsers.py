@@ -36,7 +36,15 @@ class RawTable:
 def _read_text(path: Path) -> str:
     raw = path.read_bytes()
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16")
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise ParseError(f"'{path.name}' could not be read as UTF-16 text.") from exc
+    if b"\x00" in raw[:65536]:
+        # A text or CSV file never holds NUL bytes: this is a binary file (an Excel workbook or
+        # an image renamed to .csv, a damaged download ...).  Say so instead of guessing.
+        raise ParseError(f"'{path.name}' is not a text file (it holds binary data). If it is an "
+                         "Excel workbook, save it as .xlsx; otherwise export it as CSV.")
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             return raw.decode(encoding)
@@ -46,16 +54,21 @@ def _read_text(path: Path) -> str:
 
 
 def _read_csv(path: Path) -> list[RawTable]:
-    text = _read_text(path)
+    # Old Mac files end lines with a lone CR, and files pasted together can mix endings; the csv
+    # module refuses a CR inside an unquoted field, so every ending becomes a plain newline.
+    text = _read_text(path).replace("\r\n", "\n").replace("\r", "\n")
     try:
         dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel_tab if path.suffix.lower() == ".tsv" else csv.excel
     rows = []
-    for row in csv.reader(io.StringIO(text), dialect):
-        cells = [c.strip() for c in row]
-        if any(cells):
-            rows.append(cells)
+    try:
+        for row in csv.reader(io.StringIO(text), dialect):
+            cells = [c.strip() for c in row]
+            if any(cells):
+                rows.append(cells)
+    except csv.Error as exc:
+        raise ParseError(f"'{path.name}' could not be read as a CSV file ({exc}).") from exc
     return [RawTable(path.stem, rows)] if rows else []
 
 
@@ -71,7 +84,8 @@ def _read_excel(path: Path) -> list[RawTable]:
         sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=str,
                                keep_default_na=False, engine="openpyxl")
     except Exception as exc:  # corrupt file, password protected, wrong format ...
-        raise ParseError(f"Could not read the Excel file: {exc}") from exc
+        raise ParseError("Could not read the Excel file - it may be damaged, password protected "
+                         f"or not really an .xlsx file ({exc}).") from exc
     tables = []
     for name, frame in sheets.items():
         rows = [[str(c).strip() for c in row] for row in frame.itertuples(index=False, name=None)]
@@ -87,7 +101,8 @@ def _read_docx(path: Path) -> list[RawTable]:
     try:
         document = Document(str(path))
     except Exception as exc:
-        raise ParseError(f"Could not read the Word document: {exc}") from exc
+        raise ParseError("Could not read the Word document - it may be damaged, password "
+                         f"protected or an old .doc file renamed to .docx ({exc}).") from exc
     tables = []
     lines = [ln.strip() for p in document.paragraphs for ln in p.text.splitlines() if ln.strip()]
     if lines:

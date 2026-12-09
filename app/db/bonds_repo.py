@@ -1054,6 +1054,14 @@ class BondsMixin:
             (copy_id,),
         )
 
+    def copy_keys_by_name(self, name: str) -> set[tuple[int, int]]:
+        """``{(price, number key)}`` of every bond (held or sold) in the copy called ``name``
+        (not case sensitive); empty when there is no such copy."""
+        rows = self.conn.execute(
+            "SELECT b.denomination, b.num FROM bonds b JOIN copies c ON c.id = b.copy_id "
+            "WHERE c.name = ? COLLATE NOCASE", ((name or "").strip(),)).fetchall()
+        return {(r[0], r[1]) for r in rows}
+
     def copy_name_taken(
         self,
         name: str,

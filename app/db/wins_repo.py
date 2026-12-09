@@ -7,6 +7,20 @@ from ..config import FINAL_WIN_STATUS, WIN_STATUSES
 from ..models import ApprovalResult, ScanResult
 from .core import KEEP, chunks, now_iso  # noqa: F401  (KEEP is re-used by callers)
 
+AUDIT_LIST_LIMIT = 25        # bonds named one by one in an activity-log entry; the rest are counted
+
+
+def audit_list(items: Sequence[str], limit: int = AUDIT_LIST_LIMIT) -> str:
+    """``"a, b, c"`` - or the first ``limit`` items and ``"(+N more)"`` - for the activity log, so
+    the History page says *which* bonds a decision was about, not only how many."""
+    shown = ", ".join(items[:limit])
+    return shown + (f" (+{len(items) - limit:,} more)" if len(items) > limit else "")
+
+
+def _bond_in_draw(row) -> str:
+    """``100056 (Rs 750, draw 2026-10-01)`` for the activity log."""
+    return f"{row['bond_number']} (Rs {row['denomination']:,}, draw {row['draw_date']})"
+
 # A bond matches when it carries a winning number and has the draw's denomination
 # (a draw with no denomination matches all).  Every bond that holds the number
 # matches - the same number may sit in several copies, and when it is drawn they
@@ -149,6 +163,8 @@ class WinsMixin:
         """
         result = ApprovalResult()
         stamp = now_iso()
+        approved_text: list[str] = []
+        dropped_text: list[str] = []
         ids = list(dict.fromkeys(pending_ids))
         extra: set[int] = set()
         if include_siblings:
@@ -178,6 +194,7 @@ class WinsMixin:
                         "UPDATE pending_wins SET status = 'rejected', resolved_at = ?, note = ? "
                         "WHERE id = ?", (stamp, reason, pid))
                     result.rejected.append((pid, reason))
+                    dropped_text.append(f"{_bond_in_draw(row)}: {reason}")
                     continue
                 existing = self.conn.execute(
                     "SELECT id FROM wins WHERE bond_id = ? AND draw_id = ?",
@@ -201,39 +218,59 @@ class WinsMixin:
                     "UPDATE pending_wins SET status = 'approved', resolved_at = ?, note = NULL "
                     "WHERE id = ?", (stamp, pid))
                 result.win_ids.append(win_id)
+                approved_text.append(_bond_in_draw(row))
                 result.with_siblings += pid in extra
             if result.win_ids:
                 shared = (f" ({result.with_siblings} of them because they hold the same number as "
                           "another winning bond)") if result.with_siblings else ""
                 self.log("Wins approved",
-                         f"{len(result.win_ids)} win(s) added to the Win List{shared}")
+                         f"{len(result.win_ids)} win(s) added to the Win List{shared}: "
+                         + audit_list(approved_text))
             if result.rejected:
-                self.log("Pending wins dropped", f"{len(result.rejected)} could not be approved")
+                unknown = len(result.rejected) - len(dropped_text)    # ids no longer pending
+                self.log("Pending wins dropped",
+                         f"{len(result.rejected)} could not be approved"
+                         + (f": {audit_list(dropped_text)}" if dropped_text else "")
+                         + (f" ({unknown} no longer pending)" if dropped_text and unknown else ""))
         return result
 
     def reject_pending(self, pending_ids: Sequence[int], note: str | None = None) -> int:
         """Dismiss pending wins; the bonds are not affected."""
         changed = 0
         stamp = now_iso()
+        named: list[str] = []
         with self.tx():
             for pid in pending_ids:
+                row = self.conn.execute(
+                    PENDING_SELECT + " WHERE p.id = ? AND p.status = 'pending'", (pid,)).fetchone()
+                if row is None:
+                    continue
                 changed += self.conn.execute(
                     "UPDATE pending_wins SET status = 'rejected', resolved_at = ?, note = ? "
                     "WHERE id = ? AND status = 'pending'", (stamp, note, pid)).rowcount
+                named.append(_bond_in_draw(row))
             if changed:
-                self.log("Pending wins rejected", f"{changed} match(es) dismissed")
+                self.log("Pending wins rejected",
+                         f"{changed} match(es) dismissed: {audit_list(named)}")
         return changed
 
     def restore_pending(self, pending_ids: Sequence[int]) -> int:
         """Bring rejected matches back into the pending list."""
         changed = 0
+        named: list[str] = []
         with self.tx():
             for pid in pending_ids:
+                row = self.conn.execute(
+                    PENDING_SELECT + " WHERE p.id = ? AND p.status = 'rejected'", (pid,)).fetchone()
+                if row is None:
+                    continue
                 changed += self.conn.execute(
                     "UPDATE pending_wins SET status = 'pending', resolved_at = NULL, note = NULL "
                     "WHERE id = ? AND status = 'rejected'", (pid,)).rowcount
+                named.append(_bond_in_draw(row))
             if changed:
-                self.log("Pending wins restored", f"{changed} match(es) back in the pending list")
+                self.log("Pending wins restored",
+                         f"{changed} match(es) back in the pending list: {audit_list(named)}")
         return changed
 
     # --------------------------------------------------------------- win list
@@ -312,6 +349,7 @@ class WinsMixin:
         """
         reverted = 0
         stamp = now_iso()
+        named: list[str] = []
         with self.tx():
             for wid in win_ids:
                 win = self.conn.execute("SELECT * FROM wins WHERE id = ?", (wid,)).fetchone()
@@ -323,11 +361,13 @@ class WinsMixin:
                         "WHERE bond_id = ? AND draw_id = ? AND status = 'approved'",
                         (stamp, self.REVERTED_NOTE, win["bond_id"], win["draw_id"]))
                 self.conn.execute("DELETE FROM wins WHERE id = ?", (wid,))
+                named.append(_bond_in_draw(win))
                 reverted += 1
             if reverted:
                 self.log("Wins reverted",
-                         f"{reverted} win(s) removed from the Win List; the matches are in the "
-                         "Rejected view of Pending Wins (restore them to review again)")
+                         f"{reverted} win(s) removed from the Win List: {audit_list(named)}. The "
+                         "matches are in the Rejected view of Pending Wins (restore them to "
+                         "review again)")
         return reverted
 
     # ------------------------------------------------------------- dashboard

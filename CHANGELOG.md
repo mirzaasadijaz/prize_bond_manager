@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+
+### Fixed
+- A binary file saved as `.csv` / `.tsv` / `.txt` (an Excel workbook or a picture renamed, a
+  damaged download) gave a raw Python error in the import dialog; it is now refused with a clear
+  message. CSV files with old Mac (CR) or mixed line endings used to fail with "new-line
+  character seen in unquoted field"; they are read normally now. Damaged Excel and Word files say
+  what may be wrong (damaged, password protected, an old `.doc` renamed).
+- The packaged program kept its data next to the `.exe`, which fails in a folder ordinary users
+  cannot write to (`C:\Program Files`). It now uses `%LOCALAPPDATA%\PrizeBondManager`, and keeps
+  using the folder of the `.exe` when a `prize_bonds.db` (data of an earlier build) or a
+  `portable.txt` is already there. Running from source is unchanged.
+- An error that nobody caught ended the whole program without a word (PyQt6's default). It is now
+  written to `logs/prize_bond_manager.log` in the data folder and shown in a message; failed
+  background jobs are logged too.
+
+### Added
+- **Re-import warning:** when every copy a file would create already exists with exactly the same
+  bonds, the import dialog says the file looks imported before and asks before importing it again
+  (*Skip numbers I already have* needs no question).
+- **Audit trail:** the History entries for approving, rejecting, restoring and undoing wins name
+  the bonds and draws (`100056 (Rs 750, draw 2026-10-01)`, the first 25 and a count of the rest),
+  and a match that could not be approved is logged with its reason.
+- **Local API:** on this computer only, requests whose `Host` header names another server are
+  refused (protection against DNS rebinding).
+- `--version` and `--smoke-test` (opens every page on a temporary demo database; used to check
+  the packaged program).
+- `tools/benchmark_matching.py` and `docs/BENCHMARKS.md`: a reproducible benchmark of the bulk
+  checker, the index build and the agent scan at 1,000 / 10,000 / 100,000 bonds.
+- `tools/capture_screenshots.py` and `docs/screenshots/`: real application windows with
+  fictional demo data.
+- Packaging: `packaging/prize_bond_manager.spec` (PyInstaller, one folder, windowed),
+  `packaging/build_windows.ps1`, and `docs/RELEASING.md` with draft release notes.
+- GitHub Actions: `tests.yml` (Ubuntu with Python 3.10 / 3.12 / 3.13 and Windows with 3.12,
+  read-only permissions, optional live-site job) and `build-windows.yml` (builds and smoke-tests
+  the `.exe`, uploads it as an artifact, never publishes a release).
+- Tests for all of the above, for network failures (no connection, timeouts, oversized downloads,
+  retries), rollback of a failing import, and optional live tests (`pytest -m network`,
+  `PBM_LIVE_TESTS=1`).
+- `docs/SECURITY_AND_LICENSING.md`: data, network, API and dependency-licence review.
+
+### Changed
+- README rewritten as a project overview; the complete manual moved to `docs/USER_GUIDE.md`. The
+  "10,000 bonds in about ten milliseconds" statement now points to the benchmark that measures it.
+- The data file format is unchanged (schema 4); data files of every version open as before.
+
 ## 1.2.0
 
 ### Fixed

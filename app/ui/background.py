@@ -12,6 +12,8 @@ from typing import Callable
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from ..logsetup import log
+
 _running: set["_Worker"] = set()          # keeps a running thread alive even if its window closes
 
 
@@ -27,6 +29,7 @@ class _Worker(QThread):
         try:
             value = self.job()
         except Exception as exc:  # noqa: BLE001 - whatever went wrong is shown to the user
+            log.warning("Background job failed: %s", exc, exc_info=True)
             self.failure.emit(f"{exc}" or type(exc).__name__)
         else:
             self.answer.emit(value)
@@ -44,6 +47,7 @@ def run_in_background(job: Callable[[], object], on_answer: Callable[[object], N
         try:
             value = job()
         except Exception as exc:  # noqa: BLE001
+            log.warning("Job failed: %s", exc, exc_info=True)
             failed(str(exc) or type(exc).__name__)
         else:
             on_answer(value)

@@ -30,3 +30,12 @@ data/
 .idea/
 .DS_Store
 Thumbs.db
+# Packaging
+build/
+dist/
+.venv-build/
+packaging/version_info.txt
+*.spec.bak
+
+# Program logs (kept in the data folder)
+logs/
