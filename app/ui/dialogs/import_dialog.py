@@ -7,12 +7,13 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGroupB
                              QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout)
 
 from ...models import AddResult
-from ...processing.importer import (ImportOptions, ParsedFile, commit, held_in_database,
-                                    load_records, plan_groups)
+from ...processing.importer import (ImportOptions, ParsedFile, already_imported, commit,
+                                    held_in_database, load_records, plan_groups)
 from ...processing.parsers import FILE_DIALOG_FILTER, ParseError
 from ..context import AppContext
 from ..table_model import Col
-from ..widgets import TablePanel, button, dash, label, pick_open_file, set_role, warn
+from ..widgets import (TablePanel, button, confirm, dash, label, pick_open_file, set_role,
+                       warn)
 from .common import DateField, DenominationBox, LocationField
 
 PREVIEW_ROWS = 500
@@ -212,7 +213,7 @@ class ImportDialog(QDialog):
                          f"{', '.join(repeated[:12])}" + (" ..." if len(repeated) > 12 else ""))
         self.problems.setVisible(bool(notes))
         self.problems.setPlainText("\n".join(notes))
-        self._show_held(options)
+        self._show_held(options, groups)
 
         owner = {id(rec): g.name for g in groups for rec in g.items}
         position_of = {id(rec): pos for g in groups if g.positions
@@ -242,13 +243,23 @@ class ImportDialog(QDialog):
         return (f"\n{shared:,} number(s) appear in more than one copy of this file - that is fine: "
                 "when such a number is drawn, every bond holding it wins.")
 
-    def _show_held(self, options: ImportOptions) -> None:
+    @staticmethod
+    def _names(names: list[str]) -> str:
+        return ", ".join(names[:6]) + (f" (+{len(names) - 6} more)" if len(names) > 6 else "")
+
+    def _show_held(self, options: ImportOptions, groups=None) -> None:
         count, examples = self._held(options)
         if not count:
             self.held_note.hide()
             return
         shown = ", ".join(examples) + (" ..." if count > len(examples) else "")
-        if options.skip_existing:
+        again = already_imported(self.db, groups or [], options)
+        if again and not options.skip_existing:
+            text = (f"This file looks like it was imported before: {self._names(again)} already "
+                    "exist(s) with exactly these bonds. Importing it again adds every bond a "
+                    "second time as new copies. Tick 'Skip numbers I already have' or press "
+                    "Cancel if that is not what you want.")
+        elif options.skip_existing:
             text = (f"{count:,} number(s) of this file are already in your list ({shown}). They "
                     "will be left out.")
         else:
@@ -264,8 +275,16 @@ class ImportDialog(QDialog):
         if self.parsed is None:
             return
         options = self.options()
+        groups = plan_groups(self.parsed, options)
+        again = [] if options.skip_existing else already_imported(self.db, groups, options)
+        if again and not confirm(
+                self, "Import the same bonds again?",
+                f"{self._names(again)} already exist(s) with exactly the bonds in this file - it "
+                "looks like this file was imported before.\n\nImport again and add every bond a "
+                "second time?", yes="Import again", danger=True):
+            return
         try:
-            self.result = commit(self.db, plan_groups(self.parsed, options), options,
+            self.result = commit(self.db, groups, options,
                                  Path(self.parsed.path).name)
         except ValueError as exc:
             warn(self, "Cannot import", str(exc))

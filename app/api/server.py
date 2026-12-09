@@ -71,8 +71,21 @@ def _response(summary) -> CheckResponse:
                  for i, text, why in summary.invalid])
 
 
-def create_app(db_path: str | Path, token: str | None = None):
-    """Build the FastAPI application for one data file (``token``: require 'Bearer <token>')."""
+def local_host_names(host: str) -> list[str]:
+    """Host headers accepted by a server listening on this computer only.
+
+    A web page in the browser cannot read answers from ``127.0.0.1`` (no CORS headers are sent),
+    but with *DNS rebinding* it can make its own name point at 127.0.0.1.  Its requests then
+    carry its own name in the ``Host`` header, so refusing unknown names closes that door.
+    """
+    names = ["127.0.0.1", "localhost", "::1", "[::1]"]
+    return names if host in names else names + [host]
+
+
+def create_app(db_path: str | Path, token: str | None = None,
+               allowed_hosts: list[str] | None = None):
+    """Build the FastAPI application for one data file (``token``: require 'Bearer <token>';
+    ``allowed_hosts``: refuse requests whose ``Host`` header names another server)."""
     from fastapi import Depends, FastAPI, Header, HTTPException
 
     store = _Store(Path(db_path))
@@ -84,6 +97,9 @@ def create_app(db_path: str | Path, token: str | None = None):
     api = FastAPI(title="Prize Bond Checker", version="1.0",
                   description=f"Check up to {MAX_BONDS:,} bonds per request against the draws "
                               "recorded in your data file.")
+    if allowed_hosts:
+        from starlette.middleware.trustedhost import TrustedHostMiddleware
+        api.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @api.get("/health", response_model=Health)
     def health():
@@ -133,7 +149,10 @@ def run(db_path: str | Path, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     try:
         import uvicorn
 
-        app = create_app(db_path, token)
+        # On this computer only, the Host header is checked as well (DNS rebinding); a server on
+        # the network is protected by its token instead (its clients may use any name for it).
+        app = create_app(db_path, token,
+                         allowed_hosts=local_host_names(host) if _is_local(host) else None)
     except ImportError as exc:
         raise SystemExit("The API needs extra packages:  pip install fastapi uvicorn") from exc
     except FileNotFoundError as exc:

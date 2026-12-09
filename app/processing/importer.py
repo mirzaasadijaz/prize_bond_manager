@@ -339,6 +339,27 @@ def held_in_database(db, records: list[ImportRecord],
     return count, examples[:8]
 
 
+def already_imported(db, groups: list[Group], options: ImportOptions) -> list[str]:
+    """Names of planned copies that already exist with *exactly* the same bonds.
+
+    That is what importing the same file a second time looks like.  It is not refused (the same
+    number may legitimately sit in several copies), but the import dialog warns about it, because
+    the second import would silently create ``Book A (2)``, ``Book B (2)`` ... with the same bonds.
+    """
+    found = []
+    for group in groups:
+        if group.name is None or not group.items:
+            continue
+        wanted = {(rec.denomination or options.default_denomination, rec.key)
+                  for rec in group.items}
+        if any(price is None for price, _ in wanted):
+            continue                                   # no price chosen yet: cannot compare
+        existing = db.copy_keys_by_name(group.name)
+        if existing and existing == wanted:
+            found.append(group.name)
+    return found
+
+
 def commit(db, groups: list[Group], options: ImportOptions, source_name: str = "") -> AddResult:
     """Step 3: write the groups to the database, all or nothing.
 

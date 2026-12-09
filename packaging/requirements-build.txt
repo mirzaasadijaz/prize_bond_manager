@@ -1,0 +1,2 @@
+# Only for building the Windows program (packaging/build_windows.ps1).
+pyinstaller>=6.10

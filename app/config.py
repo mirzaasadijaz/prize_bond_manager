@@ -40,22 +40,63 @@ DEFAULT_PRIZE_TIERS = ["1st Prize", "2nd Prize", "3rd Prize", "Winner"]
 
 DEFAULT_DB_NAME = "prize_bonds.db"
 
+# A packaged program usually lives in a folder ordinary users cannot write to (C:\Program Files),
+# so the packaged app keeps its data in a per-user folder instead.  An empty file with this name
+# next to the .exe keeps the data next to the program ("portable" copy on a USB stick).
+PORTABLE_MARKER = "portable.txt"
+DATA_DIR_ENV = "PRIZE_BOND_HOME"
+
+
+def user_data_dir() -> Path:
+    """The per-user folder for data: ``%LOCALAPPDATA%\\PrizeBondManager`` on Windows,
+    ``~/Library/Application Support/PrizeBondManager`` on macOS, ``$XDG_DATA_HOME`` (or
+    ``~/.local/share``)``/PrizeBondManager`` elsewhere."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return root / "PrizeBondManager"
+
+
+def data_dir() -> Path:
+    """Where data files without a folder in their name are kept.
+
+    * ``PRIZE_BOND_HOME`` set: that folder;
+    * run from source (``python main.py``): next to ``main.py``, as always;
+    * packaged (.exe): next to the program when it already holds ``prize_bonds.db`` (data of an
+      earlier packaged version is never left behind) or a ``portable.txt`` marker; otherwise the
+      per-user folder of :func:`user_data_dir`.
+    """
+    override = os.environ.get(DATA_DIR_ENV)
+    if override:
+        return Path(override).expanduser()
+    if not getattr(sys, "frozen", False):
+        return APP_DIR
+    if (APP_DIR / DEFAULT_DB_NAME).exists() or (APP_DIR / PORTABLE_MARKER).exists():
+        return APP_DIR
+    return user_data_dir()
+
 
 def resolve_db_path(name: str | os.PathLike | None = None) -> Path:
     """Turn what the user asked for into the data file to open.
 
     * a full path (``D:\\bonds\\my.db``) is used as it is;
-    * a bare or relative name (``my.db``) is looked for **next to the program** (``APP_DIR``),
-      not in the folder the program happened to be started from;
-    * nothing given: the ``PRIZE_BOND_DB`` environment variable, else ``prize_bonds.db`` next to
-      the program (or the older ``data/prize_bonds.db`` if that is where your data already is).
+    * a bare or relative name (``my.db``) is looked for in the **data folder** (:func:`data_dir`:
+      next to ``main.py`` when run from source), not in the folder the program happened to be
+      started from;
+    * nothing given: the ``PRIZE_BOND_DB`` environment variable, else ``prize_bonds.db`` in the
+      data folder (or the older ``data/prize_bonds.db`` if that is where your data already is).
     """
     name = name or os.environ.get("PRIZE_BOND_DB")
+    folder = data_dir()
     if name:
         path = Path(name).expanduser()
-        return path if path.is_absolute() else APP_DIR / path
+        return path if path.is_absolute() else folder / path
     legacy = PROJECT_ROOT / "data" / DEFAULT_DB_NAME
-    here = APP_DIR / DEFAULT_DB_NAME
+    here = folder / DEFAULT_DB_NAME
     return legacy if legacy.exists() and not here.exists() else here
 
 
